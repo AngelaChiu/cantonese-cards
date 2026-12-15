@@ -31,22 +31,44 @@ function nextCard(dir){if(!studyDeck.length)return;studyIndex=(studyIndex+dir+st
 $("prevBtn").addEventListener("click",()=>nextCard(-1));$("nextBtn").addEventListener("click",()=>nextCard(1));$("shuffleBtn").addEventListener("click",()=>{prepareStudy(true);showToast("Cards shuffled")});$("studyCategory").addEventListener("change",()=>{studyIndex=0;prepareStudy(false)});
 $("learnedBtn").addEventListener("click",()=>{const w=studyDeck[studyIndex];if(!w)return;const updated={...w,learned:!w.learned};words=words.map(x=>x.id===w.id?updated:x);studyDeck=studyDeck.map(x=>x.id===w.id?updated:x);localStorage.setItem(STORAGE_KEY,JSON.stringify(words));renderHome();renderStudy();showToast(updated.learned?"Marked as learned":"Moved back to learning")});
 
-// iOS Safari may populate its voice list asynchronously. Never substitute Mandarin:
-// a Mandarin fallback would sound plausible but teach the learner an incorrect reading.
+// iOS Safari may expose Cantonese under several identifiers, including yue-HK
+// and zh-Hant-HK. Match explicit Cantonese identifiers without treating
+// generic Mandarin/Chinese voices as Cantonese.
+function isCantoneseVoice(v){
+  const lang=String(v.lang||"").replace(/_/g,"-").toLowerCase();
+  const name=String(v.name||"").toLowerCase();
+  const explicitName=/cantonese|hong kong|廣東話|广东话|粵語|粤语/.test(name);
+  const yueLocale=/^yue(?:-|$)/.test(lang);
+  const hongKongChinese=/^zh-(?:hant-)?hk(?:-|$)/.test(lang);
+  return yueLocale||hongKongChinese||explicitName;
+}
 function getCantoneseVoice(){
   if(!("speechSynthesis" in window))return null;
   const voices=window.speechSynthesis.getVoices()||[];
-  const hk=voices.filter(v=>/^zh[-_]HK(?:$|[-_])/i.test(v.lang));
-  return hk.find(v=>/cantonese|hong kong|sin-ji/i.test(v.name))||hk[0]||voices.find(v=>/cantonese|hong kong/i.test(v.name+" "+v.lang))||null;
+  const matches=voices.filter(isCantoneseVoice);
+  // Prefer an explicitly Cantonese-named or yue voice, then Hong Kong Chinese.
+  return matches.find(v=>/cantonese|廣東話|广东话|粵語|粤语/.test(v.name||""))
+    ||matches.find(v=>/^yue(?:-|$)/i.test(v.lang||""))
+    ||matches.find(v=>/^zh-(?:hant-)?hk(?:-|$)/i.test((v.lang||"").replace(/_/g,"-")))
+    ||matches[0]||null;
 }
 function refreshVoiceStatus(){
   if(!("speechSynthesis" in window)){$("voiceStatus").textContent="Speech playback is not supported in this browser.";return}
+  const voices=window.speechSynthesis.getVoices()||[];
   const voice=getCantoneseVoice();
-  $("voiceStatus").textContent=voice?`Cantonese voice ready: ${voice.name} (${voice.lang}).`:"No Cantonese (Hong Kong) voice detected yet. Download one in iPhone Settings → Accessibility → Spoken Content → Voices, then reopen the app.";
+  if(voice){
+    $("voiceStatus").textContent=`Cantonese voice ready: ${voice.name} (${voice.lang}).`;
+  }else{
+    const available=voices.length?voices.map(v=>`${v.name||"Unnamed"} (${v.lang||"no language code"})`).join(" · "):"Safari has not exposed any system voices yet.";
+    $("voiceStatus").textContent=`No Cantonese voice detected. Voices visible to Safari: ${available}`;
+  }
 }
 if("speechSynthesis" in window){
   window.speechSynthesis.onvoiceschanged=()=>{clearTimeout(voiceRefreshTimer);refreshVoiceStatus()};
-  voiceRefreshTimer=setTimeout(refreshVoiceStatus,800);
+  // iOS may populate voices after page load; retry for a short period.
+  let voiceChecks=0;
+  const checkVoices=()=>{refreshVoiceStatus();if(!getCantoneseVoice()&&voiceChecks++<8)voiceRefreshTimer=setTimeout(checkVoices,700)};
+  voiceRefreshTimer=setTimeout(checkVoices,300);
 }
 async function speak(text){
   if(!("speechSynthesis" in window)){showToast("Speech is not supported in this browser");return}
@@ -65,7 +87,7 @@ async function speak(text){
   synth.speak(utterance);
 }
 $("speakBtn").addEventListener("click",e=>{e.stopPropagation();const w=studyDeck[studyIndex];if(w)speak(w.hanzi)});
-$("testVoiceBtn").addEventListener("click",()=>speak("你好，多謝。"));$("settingsBtn").addEventListener("click",()=>showView("settingsView"));
+$("testVoiceBtn").addEventListener("click",()=>{refreshVoiceStatus();speak("你好，多謝。")});$("settingsBtn").addEventListener("click",()=>showView("settingsView"));
 document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.tab==="addView")openAdd();else showView(b.dataset.tab)}));document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
 $("startStudyBtn").addEventListener("click",()=>showView("studyView"));$("addFromHomeBtn").addEventListener("click",()=>openAdd());$("addFromLibraryBtn").addEventListener("click",()=>openAdd());$("viewAllBtn").addEventListener("click",()=>showView("libraryView"));$("addFirstCardBtn").addEventListener("click",()=>openAdd());
 $("searchInput").addEventListener("input",renderLibrary);$("libraryCategory").addEventListener("change",renderLibrary);$("sortSelect").addEventListener("change",renderLibrary);
